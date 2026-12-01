@@ -125,10 +125,23 @@ where
 
     /// Verifies all the pushed proofs in a single batched pairing check.
     pub fn verify(&self) -> bool {
+        self.accumulator().verify()
+    }
+
+    /// [`Self::verify`] with the multi-scalar multiplications done by `msm`:
+    /// see `KzgAccumulator::verify_with`.
+    pub fn verify_with(
+        &self,
+        msm: impl Fn(&[E::G1Affine], &[E::ScalarField]) -> E::G1,
+    ) -> bool {
+        self.accumulator().verify_with(msm)
+    }
+
+    fn accumulator(&self) -> KzgAccumulator<E> {
         let mut acc = KzgAccumulator::new(self.kzg_vk.clone());
         for (openings, r) in self.items.iter().zip(self.randomizers()) {
             acc.accumulate(openings, r);
         }
-        acc.verify()
+        acc
     }
 }

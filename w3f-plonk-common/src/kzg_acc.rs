@@ -154,13 +154,22 @@ impl<E: Pairing> KzgAccumulator<E> {
     }
 
     pub fn verify(&self) -> bool {
-        let proof = E::G1::msm(&self.kzg_proofs, &self.randomizers)
-            .unwrap()
-            .into_affine();
+        self.verify_with(|bases, scalars| E::G1::msm(bases, scalars).unwrap())
+    }
+
+    /// [`Self::verify`] with the two multi-scalar multiplications done by `msm`,
+    /// which must return `sum(scalars[i] * bases[i])` for slices of equal length.
+    /// Everything else, the subgroup checks and the pairing check included, is as
+    /// in [`Self::verify`].
+    pub fn verify_with(
+        &self,
+        msm: impl Fn(&[E::G1Affine], &[E::ScalarField]) -> E::G1,
+    ) -> bool {
+        let proof = msm(&self.kzg_proofs, &self.randomizers).into_affine();
         if !crate::is_in_correct_subgroup_assuming_on_curve::<E>(&proof) {
             return false;
         }
-        let acc = (-E::G1::msm(&self.acc_points, &self.acc_scalars).unwrap()).into_affine();
+        let acc = (-msm(&self.acc_points, &self.acc_scalars)).into_affine();
         if !crate::is_in_correct_subgroup_assuming_on_curve::<E>(&acc) {
             return false;
         }
