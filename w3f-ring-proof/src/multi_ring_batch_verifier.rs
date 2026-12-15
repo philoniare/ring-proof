@@ -132,7 +132,7 @@ where
     /// see `KzgAccumulator::verify_with`.
     pub fn verify_with(
         &self,
-        msm: impl Fn(&[E::G1Affine], &[E::ScalarField]) -> E::G1,
+        msm: impl Fn(&[E::G1Affine], &[E::ScalarField]) -> E::G1 + Sync,
     ) -> bool {
         self.accumulator().verify_with(msm)
     }

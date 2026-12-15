@@ -1,13 +1,13 @@
 use crate::piop::VerifierPiop;
 use crate::verifier::Challenges;
 use crate::{q_chunking, ColumnsCommited, ColumnsEvaluated, Proof};
-use ark_ec::pairing::Pairing;
+use ark_ec::pairing::{MillerLoopOutput, Pairing};
 use ark_ec::{CurveGroup, VariableBaseMSM};
 use ark_ff::{Field, PrimeField, Zero};
 use ark_std::vec;
 use ark_std::vec::Vec;
 use w3f_pcs::pcs::kzg::params::KzgVerifierKey;
-use w3f_pcs::pcs::kzg::{AccumulatedOpening, KZG};
+use w3f_pcs::pcs::kzg::KZG;
 use w3f_pcs::pcs::PCS;
 
 // Accumulates KZG openning claims for Plonk proofs.
@@ -163,16 +163,34 @@ impl<E: Pairing> KzgAccumulator<E> {
     /// in [`Self::verify`].
     pub fn verify_with(
         &self,
-        msm: impl Fn(&[E::G1Affine], &[E::ScalarField]) -> E::G1,
+        msm: impl Fn(&[E::G1Affine], &[E::ScalarField]) -> E::G1 + Sync,
     ) -> bool {
-        let proof = msm(&self.kzg_proofs, &self.randomizers).into_affine();
-        if !crate::is_in_correct_subgroup_assuming_on_curve::<E>(&proof) {
+        let proof = || {
+            let p = msm(&self.kzg_proofs, &self.randomizers).into_affine();
+            crate::is_in_correct_subgroup_assuming_on_curve::<E>(&p).then_some(p)
+        };
+        let acc = || {
+            let p = (-msm(&self.acc_points, &self.acc_scalars)).into_affine();
+            crate::is_in_correct_subgroup_assuming_on_curve::<E>(&p).then_some(p)
+        };
+        let (Some(proof), Some(acc)) = join(proof, acc) else {
             return false;
-        }
-        let acc = (-msm(&self.acc_points, &self.acc_scalars)).into_affine();
-        if !crate::is_in_correct_subgroup_assuming_on_curve::<E>(&acc) {
-            return false;
-        }
-        KZG::<E>::verify_accumulated(AccumulatedOpening { acc, proof }, &self.kzg_vk)
+        };
+        // KZG::verify_accumulated, e(acc, g2) * e(proof, tau.g2) == 1, with the Miller loops apart.
+        let (a, b) = join(
+            || E::miller_loop(acc, self.kzg_vk.g2.clone()),
+            || E::miller_loop(proof, self.kzg_vk.tau_in_g2.clone()),
+        );
+        E::final_exponentiation(MillerLoopOutput(a.0 * b.0)).is_some_and(|out| out.is_zero())
     }
+}
+
+#[cfg(feature = "parallel")]
+fn join<A: Send, B: Send>(a: impl FnOnce() -> A + Send, b: impl FnOnce() -> B + Send) -> (A, B) {
+    rayon::join(a, b)
+}
+
+#[cfg(not(feature = "parallel"))]
+fn join<A, B>(a: impl FnOnce() -> A, b: impl FnOnce() -> B) -> (A, B) {
+    (a(), b())
 }
