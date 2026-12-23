@@ -165,6 +165,24 @@ impl<E: Pairing> KzgAccumulator<E> {
         &self,
         msm: impl Fn(&[E::G1Affine], &[E::ScalarField]) -> E::G1 + Sync,
     ) -> bool {
+        self.verify_with_pairing(msm, |acc, proof| {
+            // KZG::verify_accumulated, e(acc, g2) * e(proof, tau.g2) == 1, with the Miller loops apart.
+            let (a, b) = join(
+                || E::miller_loop(acc, self.kzg_vk.g2.clone()),
+                || E::miller_loop(proof, self.kzg_vk.tau_in_g2.clone()),
+            );
+            E::final_exponentiation(MillerLoopOutput(a.0 * b.0)).is_some_and(|out| out.is_zero())
+        })
+    }
+
+    /// [`Self::verify_with`] with the pairing check done by `pairing`, which is given `acc` and `proof` and must
+    /// return whether `e(acc, g2) * e(proof, tau.g2) == 1` for the `g2` and `tau.g2` of this accumulator's key.
+    /// Both points are in the prime-order subgroup when it is called.
+    pub fn verify_with_pairing(
+        &self,
+        msm: impl Fn(&[E::G1Affine], &[E::ScalarField]) -> E::G1 + Sync,
+        pairing: impl FnOnce(E::G1Affine, E::G1Affine) -> bool,
+    ) -> bool {
         let proof = || {
             let p = msm(&self.kzg_proofs, &self.randomizers).into_affine();
             crate::is_in_correct_subgroup_assuming_on_curve::<E>(&p).then_some(p)
@@ -176,12 +194,7 @@ impl<E: Pairing> KzgAccumulator<E> {
         let (Some(proof), Some(acc)) = join(proof, acc) else {
             return false;
         };
-        // KZG::verify_accumulated, e(acc, g2) * e(proof, tau.g2) == 1, with the Miller loops apart.
-        let (a, b) = join(
-            || E::miller_loop(acc, self.kzg_vk.g2.clone()),
-            || E::miller_loop(proof, self.kzg_vk.tau_in_g2.clone()),
-        );
-        E::final_exponentiation(MillerLoopOutput(a.0 * b.0)).is_some_and(|out| out.is_zero())
+        pairing(acc, proof)
     }
 }
 
