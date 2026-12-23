@@ -137,6 +137,16 @@ where
         self.accumulator().verify_with(msm)
     }
 
+    /// [`Self::verify_with`] with the pairing check done by `pairing`: see
+    /// `KzgAccumulator::verify_with_pairing`.
+    pub fn verify_with_pairing(
+        &self,
+        msm: impl Fn(&[E::G1Affine], &[E::ScalarField]) -> E::G1 + Sync,
+        pairing: impl FnOnce(E::G1Affine, E::G1Affine) -> bool,
+    ) -> bool {
+        self.accumulator().verify_with_pairing(msm, pairing)
+    }
+
     fn accumulator(&self) -> KzgAccumulator<E> {
         let mut acc = KzgAccumulator::new(self.kzg_vk.clone());
         for (openings, r) in self.items.iter().zip(self.randomizers()) {
